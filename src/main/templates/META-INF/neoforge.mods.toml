@@ -26,12 +26,15 @@ version="${mod_version}" #mandatory
 # A display name for the mod
 displayName="${mod_name}" #mandatory
 
+# Replace this file in src/main/resources with the finished logo.
+logoFile="simple_health_gauges_logo.png"
+
 # The authors of the mod, displayed in the mod UI (optional)
 authors="Broulf"
 
 # The description text for the mod (multi line!) (#mandatory)
 description='''
-Adds 8bit Health Gauges to Minecraft!
+Adds pixel-art health gauges above mobs and players.
 '''
 
 # The [[mixins]] block allows you to declare your mixin config to FML so that it gets loaded.

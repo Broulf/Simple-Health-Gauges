@@ -12,6 +12,7 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityAttachment;
 import net.minecraft.world.entity.LivingEntity;
@@ -32,16 +33,12 @@ public final class HealthGaugeRenderer {
     private static final float PIXEL_SIZE = 0.022F;
     private static final int HEART_SIZE = 9;
     private static final int BAR_LEFT = HEART_SIZE;
-    private static final int BAR_WIDTH = 40;
+    private static final int BAR_WIDTH = 30;
     private static final int BAR_RIGHT = BAR_LEFT + BAR_WIDTH;
     private static final int GAUGE_WIDTH = BAR_RIGHT + 1;
     private static final int BAR_OUTLINE = 0xFF000000;
-    private static final int BAR_TRACK = 0xFFFFFFFF;
+    private static final int BAR_TRACK = 0xFF4E4E4E;
     private static final float BAR_DEPTH = -0.125F;
-    private static final int BACKGROUND_COLOR = 0x40000000;
-    private static final int BACKGROUND_INSET_X = 2;
-    private static final int BACKGROUND_INSET_Y = 1;
-    private static final float BACKGROUND_DEPTH = -0.25F;
 
     private static final List<Gauge> PENDING_GAUGES = new ArrayList<>();
     private static final Comparator<Gauge> BY_DISTANCE = Comparator.comparingDouble(Gauge::distanceSquared);
@@ -86,6 +83,10 @@ public final class HealthGaugeRenderer {
         if (distanceSquared > frameDistanceSquared || entity.isSpectator() || entity.isInvisibleTo(minecraft.player)) {
             return;
         }
+        if (entity instanceof Mob
+                && HealthGaugeConfig.isMobBlacklisted(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()))) {
+            return;
+        }
 
         float maxHealth = entity.getMaxHealth();
         if (maxHealth <= 0.0F) {
@@ -105,8 +106,9 @@ public final class HealthGaugeRenderer {
             poses.translate(attachment.x, attachment.y + 0.5, attachment.z);
             poses.mulPose(minecraft.getEntityRenderDispatcher().cameraOrientation());
             poses.scale(PIXEL_SIZE, -PIXEL_SIZE, PIXEL_SIZE);
-            // Use the vanilla label's billboard origin to keep a gap below its text.
-            poses.translate(-GAUGE_WIDTH / 2.0F, 12.0F, 0.0F);
+            // Leave room for the player name tag and its optional scoreboard line.
+            float gaugeY = entity instanceof Player ? -24.0F : 12.0F;
+            poses.translate(-GAUGE_WIDTH / 2.0F, gaugeY, 0.0F);
 
             PENDING_GAUGES.add(new Gauge(new Matrix4f(poses.last().pose()), health, distanceSquared));
         } finally {
@@ -117,39 +119,33 @@ public final class HealthGaugeRenderer {
     private static void drawGauges(int count) {
         Minecraft minecraft = Minecraft.getInstance();
         MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
-        RenderType rectangleRenderType = RenderType.textBackground();
-        VertexConsumer backgrounds = buffers.getBuffer(rectangleRenderType);
-        for (int index = 0; index < count; index++) {
-            drawBackground(backgrounds, PENDING_GAUGES.get(index).matrix());
-        }
-        buffers.endBatch(rectangleRenderType);
-
-        VertexConsumer bars = buffers.getBuffer(rectangleRenderType);
+        RenderType barRenderType = RenderType.textBackground();
+        VertexConsumer bars = buffers.getBuffer(barRenderType);
         for (int index = 0; index < count; index++) {
             Gauge gauge = PENDING_GAUGES.get(index);
             drawBar(bars, gauge.matrix(), gauge.health());
         }
-        buffers.endBatch(rectangleRenderType);
+        buffers.endBatch(barRenderType);
 
         GuiSpriteManager sprites = minecraft.getGuiSprites();
         TextureAtlasSprite outline = sprites.getSprite(Gui.HeartType.CONTAINER.getSprite(false, false, false));
-        RenderType heartRenderType = RenderType.text(outline.atlasLocation());
+        RenderType outlineRenderType = RenderType.text(outline.atlasLocation());
+        VertexConsumer outlines = buffers.getBuffer(outlineRenderType);
+        for (int index = 0; index < count; index++) {
+            drawHeartSprite(outlines, PENDING_GAUGES.get(index).matrix(), outline);
+        }
+        buffers.endBatch(outlineRenderType);
 
-        VertexConsumer hearts = buffers.getBuffer(heartRenderType);
+        // Bias the fill toward the camera so shader batching cannot resolve the outline at the same depth.
+        RenderType fillRenderType = RenderType.textPolygonOffset(outline.atlasLocation());
+        VertexConsumer fills = buffers.getBuffer(fillRenderType);
         for (int index = 0; index < count; index++) {
             Gauge gauge = PENDING_GAUGES.get(index);
             Gui.HeartType heartType = HealthBand.forHealth(gauge.health()).heartType;
             TextureAtlasSprite fill = sprites.getSprite(heartType.getSprite(false, false, false));
-            drawHeartSprite(hearts, gauge.matrix(), outline);
-            drawHeartSprite(hearts, gauge.matrix(), fill);
+            drawHeartSprite(fills, gauge.matrix(), fill);
         }
-        buffers.endBatch(heartRenderType);
-    }
-
-    private static void drawBackground(VertexConsumer vertices, Matrix4f matrix) {
-        rectangle(vertices, matrix, -BACKGROUND_INSET_X, -BACKGROUND_INSET_Y,
-                GAUGE_WIDTH + BACKGROUND_INSET_X, HEART_SIZE + BACKGROUND_INSET_Y,
-                BACKGROUND_DEPTH, BACKGROUND_COLOR);
+        buffers.endBatch(fillRenderType);
     }
 
     private static void drawHeartSprite(VertexConsumer vertices, Matrix4f matrix, TextureAtlasSprite sprite) {
@@ -164,51 +160,55 @@ public final class HealthGaugeRenderer {
     }
 
     private static void drawBar(VertexConsumer vertices, Matrix4f matrix, float health) {
-        // The left end extends beneath the heart's outline.
-        rectangle(vertices, matrix, BAR_LEFT - 1, 2, BAR_RIGHT, 3, BAR_DEPTH, BAR_OUTLINE);
-        rectangle(vertices, matrix, BAR_LEFT - 2, 5, BAR_RIGHT, 6, BAR_DEPTH, BAR_OUTLINE);
-        rectangle(vertices, matrix, BAR_RIGHT, 3, BAR_RIGHT + 1, 5, BAR_DEPTH, BAR_OUTLINE);
+        // Each row steps left to follow the logo's outline and join the heart.
+        rectangle(vertices, matrix, BAR_LEFT - 1, 3, BAR_RIGHT + 1, 4, BAR_OUTLINE);
+        rectangle(vertices, matrix, BAR_LEFT - 3, 6, BAR_RIGHT - 1, 7, BAR_OUTLINE);
 
         int fillWidth = health > 0.0F ? Math.max(1, Mth.floor(health * BAR_WIDTH)) : 0;
-        int lowerFillWidth = fillWidth > 1 && fillWidth < BAR_WIDTH ? fillWidth - 1 : fillWidth;
-        int fillColor = HealthBand.forHealth(health).fillColor;
-        drawBarRow(vertices, matrix, 3, fillWidth, fillColor);
-        drawBarRow(vertices, matrix, 4, lowerFillWidth, fillColor);
+        int[] shades = HealthBand.forHealth(health).barShades;
+        drawBarRow(vertices, matrix, BAR_LEFT, 4, fillWidth, shades);
+        drawBarRow(vertices, matrix, BAR_LEFT - 1, 5, fillWidth, shades);
     }
 
-    private static void drawBarRow(VertexConsumer vertices, Matrix4f matrix, int y, int fillWidth, int fillColor) {
-        int trackStart = BAR_LEFT - 1;
-        int fillEnd = fillWidth > 0 ? BAR_LEFT + fillWidth : trackStart;
-        if (fillWidth > 0) {
-            rectangle(vertices, matrix, trackStart, y, fillEnd, y + 1, BAR_DEPTH, fillColor);
+    private static void drawBarRow(VertexConsumer vertices, Matrix4f matrix, int start, int y,
+                                   int fillWidth, int[] shades) {
+        int fillEnd = start + fillWidth;
+        int rowEnd = start + BAR_WIDTH;
+        int left = start;
+        for (int shade = 0; shade < shades.length && left < fillEnd; shade++) {
+            int shadeEnd = start + (shade + 1) * BAR_WIDTH / shades.length;
+            int right = Math.min(shadeEnd, fillEnd);
+            rectangle(vertices, matrix, left, y, right, y + 1, shades[shade]);
+            left = right;
         }
-        if (fillEnd < BAR_RIGHT) {
-            rectangle(vertices, matrix, fillEnd, y, BAR_RIGHT, y + 1, BAR_DEPTH, BAR_TRACK);
+        if (fillEnd < rowEnd) {
+            rectangle(vertices, matrix, fillEnd, y, rowEnd, y + 1, BAR_TRACK);
         }
+        rectangle(vertices, matrix, rowEnd, y, rowEnd + 1, y + 1, BAR_OUTLINE);
     }
 
     private static void rectangle(VertexConsumer vertices, Matrix4f matrix, int left, int top,
-                                  int right, int bottom, float depth, int color) {
-        vertices.addVertex(matrix, left, top, depth).setColor(color).setLight(LightTexture.FULL_BRIGHT);
-        vertices.addVertex(matrix, left, bottom, depth).setColor(color).setLight(LightTexture.FULL_BRIGHT);
-        vertices.addVertex(matrix, right, bottom, depth).setColor(color).setLight(LightTexture.FULL_BRIGHT);
-        vertices.addVertex(matrix, right, top, depth).setColor(color).setLight(LightTexture.FULL_BRIGHT);
+                                  int right, int bottom, int color) {
+        vertices.addVertex(matrix, left, top, BAR_DEPTH).setColor(color).setLight(LightTexture.FULL_BRIGHT);
+        vertices.addVertex(matrix, left, bottom, BAR_DEPTH).setColor(color).setLight(LightTexture.FULL_BRIGHT);
+        vertices.addVertex(matrix, right, bottom, BAR_DEPTH).setColor(color).setLight(LightTexture.FULL_BRIGHT);
+        vertices.addVertex(matrix, right, top, BAR_DEPTH).setColor(color).setLight(LightTexture.FULL_BRIGHT);
     }
 
     private record Gauge(Matrix4f matrix, float health, double distanceSquared) {
     }
 
     private enum HealthBand {
-        RED(Gui.HeartType.NORMAL, 0xFFFF1313),
-        GREEN(Gui.HeartType.POISIONED, 0xFF8B8712),
-        BLACK(Gui.HeartType.WITHERED, 0xFF2B2B2B);
+        RED(Gui.HeartType.NORMAL, 0xFF881414, 0xFF9E1A19, 0xFFD32B2B),
+        GREEN(Gui.HeartType.POISIONED, 0xFF53510B, 0xFF69660E, 0xFF8B8712),
+        BLACK(Gui.HeartType.WITHERED, 0xFF141414, 0xFF1D1D1D, 0xFF2B2B2B);
 
         private final Gui.HeartType heartType;
-        private final int fillColor;
+        private final int[] barShades;
 
-        HealthBand(Gui.HeartType heartType, int fillColor) {
+        HealthBand(Gui.HeartType heartType, int... barShades) {
             this.heartType = heartType;
-            this.fillColor = fillColor;
+            this.barShades = barShades;
         }
 
         private static HealthBand forHealth(float health) {
