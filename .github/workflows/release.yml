@@ -1,12 +1,16 @@
+
 name: Build and Auto-Release
 
 on:
   push:
     branches:
-      - main # Change to 'master' if that is your default branch
+      - main
+      - '*-neoforge'
+      - '*-forge'
+      - '*-fabric'
 
 permissions:
-  contents: write # Required to push tags, commits, and create releases
+  contents: write
 
 jobs:
   build-release:
@@ -16,7 +20,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # Required so the tag action can see previous tags
+          fetch-depth: 0
 
       - name: Bump version and push tag
         id: tag_version
@@ -29,13 +33,13 @@ jobs:
         id: update_version
         run: |
           VERSION=${{ steps.tag_version.outputs.new_tag }}
-          CLEAN_VERSION=${VERSION#v} # Strips the leading 'v' (e.g., v1.0.6 -> 1.0.6)
+          CLEAN_VERSION=${VERSION#v}
           sed -i "s/^mod_version=.*/mod_version=$CLEAN_VERSION/" gradle.properties
           echo "clean_version=$CLEAN_VERSION" >> $GITHUB_OUTPUT
 
       - name: Commit updated gradle.properties
         run: |
-          git config --local user.email "github-actions[bot]@https://github.com"
+          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
           git add gradle.properties
           git commit -m "Update mod_version to ${{ steps.update_version.outputs.clean_version }} [skip ci]"
@@ -52,13 +56,29 @@ jobs:
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
-      
+
       - name: Build with Gradle
         run: ./gradlew build
+
+      - name: Append branch name to JAR files
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          SAFE_BRANCH="${BRANCH_NAME//\//-}"
+
+          for file in build/libs/*.jar; do
+            [ -f "$file" ] || continue
+
+            if [[ "$file" != *"-${SAFE_BRANCH}.jar" ]]; then
+              NEW_FILE="${file%.jar}-${SAFE_BRANCH}.jar"
+              mv "$file" "$NEW_FILE"
+              echo "Renamed: $NEW_FILE"
+            fi
+          done
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag_version.outputs.new_tag }}
-          files: build/libs/*.jar # Adjust if you want to exclude -sources.jar
+          files: build/libs/*.jar
           generate_release_notes: true
