@@ -1,38 +1,25 @@
 {
-	"schemaVersion": 1,
-	"id": "bit_health_gauges",
-	"version": "${version}",
-	"name": "Simple Health Gauges",
-	"description": "This is an example description! Tell everyone what your mod is about!",
-	"authors": [
-		"Me!"
-	],
-	"contact": {
-		"homepage": "https://fabricmc.net/",
-		"sources": "https://github.com/FabricMC/fabric-example-mod"
-	},
-	"license": "CC0-1.0",
-	"icon": "assets/bit_health_gauges/icon.png",
-	"environment": "*",
-	"entrypoints": {
-		"main": [
-			"org.broulf.SimpleHealthGauges"
-		],
-		"client": [
-			"org.broulf.client.SimpleHealthGaugesClient"
-		]
-	},
-	"mixins": [
-		"bit_health_gauges.mixins.json",
-		{
-			"config": "bit_health_gauges.client.mixins.json",
-			"environment": "client"
-		}
-	],
-	"depends": {
-		"fabricloader": ">=0.20.1",
-		"minecraft": "~1.21.1",
-		"java": ">=21",
-		"fabric-api": "*"
-	}
+    "schemaVersion": 1,
+    "id": "bit_health_gauges",
+    "version": "${version}",
+    "name": "Simple Health Gauges",
+    "description": "Shows pixel-art health and absorption gauges above mobs and players.",
+    "authors": ["Broulf"],
+    "license": "All Rights Reserved",
+    "icon": "assets/bit_health_gauges/icon.png",
+    "environment": "*",
+    "entrypoints": {
+        "main": ["org.broulf.SimpleHealthGauges"],
+        "client": ["org.broulf.client.SimpleHealthGaugesClient${legacyClientEntrypoint}"]
+    },
+    "mixins": [
+        "bit_health_gauges.mixins.json",
+        {"config": "bit_health_gauges.client.mixins.json", "environment": "client"}
+    ],
+    "depends": {
+        "fabricloader": ">=${loaderVersion}",
+        "minecraft": "=${minecraftVersion}",
+        "java": ">=${javaVersion}",
+        "fabric-api": "*"
+    }
 }

@@ -1,82 +1,107 @@
 plugins {
-	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
-	id 'maven-publish'
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+    id 'maven-publish'
+}
+
+def supportedVersions = [
+    '1.21': '0.102.0',
+    '1.21.1': '0.116.19',
+    '1.21.2': '0.106.1',
+    '1.21.3': '0.114.1',
+    '1.21.4': '0.119.4',
+    '1.21.5': '0.128.2',
+    '1.21.6': '0.128.2',
+    '1.21.7': '0.129.0',
+    '1.21.8': '0.136.1',
+    '1.21.9': '0.134.1',
+    '1.21.10': '0.138.4',
+    '1.21.11': '0.141.7'
+]
+def minecraftVersion = providers.gradleProperty('minecraft_version').get()
+def apiVersion = supportedVersions[minecraftVersion]
+if (apiVersion == null) {
+    throw new GradleException("Unsupported Minecraft version ${minecraftVersion}. Choose from ${supportedVersions.keySet()}.")
+}
+def javaVersion = 21
+def loaderVersion = providers.gradleProperty('loader_version').get()
+def legacyClientEntrypoint = ''
+def clientMixins = []
+def patch = minecraftVersion.tokenize('.').drop(2).with { it ? it.first().toInteger() : 0 }
+def renderer = patch < 2 ? 'legacy' : (patch < 9 ? 'states' : 'submit')
+if (renderer == 'legacy') {
+    legacyClientEntrypoint = '", "org.broulf.client.GaugeRenderHooks'
+} else {
+    clientMixins.addAll(['EntityRenderStateMixin', 'LevelRendererMixin'])
+    if (renderer == 'states') {
+        clientMixins.add('EntityRendererMixin')
+    }
+}
+base {
+    archivesName = "simple_health_gauges"
+}
+version = "${project.version}+fabric.${minecraftVersion}"
+
+loom {
+    splitEnvironmentSourceSets()
+    mods {
+        bit_health_gauges {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+
+sourceSets {
+    main.java.srcDir("src/versions/${patch < 11 ? 'resourceLocation' : 'identifier'}/java")
+    client.java.srcDir("src/versions/${renderer}/java")
+    if (renderer == 'states') {
+        client.java.srcDir("src/versions/${patch < 5 ? 'entityDispatcher' : 'stateDispatcher'}/java")
+    }
+    client.java.srcDir("src/versions/${patch < 9 ? 'immediate' : (patch < 11 ? 'submitRenderType' : 'submitRenderTypes')}/java")
 }
 
 repositories {
-	// Add repositories to retrieve artifacts from in here.
-	// You should only use this when depending on other mods because
-	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
-	// See https://docs.gradle.org/current/userguide/declaring_repositories.html
-	// for more information about repositories.
-}
-
-loom {
-	splitEnvironmentSourceSets()
-
-	mods {
-		"bit_health_gauges" {
-			sourceSet sourceSets.main
-			sourceSet sourceSets.client
-		}
-	}
+    mavenCentral()
 }
 
 dependencies {
-	// To change the versions see the gradle.properties file
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	mappings loom.officialMojangMappings()
-	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-
-	// Fabric API. This is technically optional, but you probably want it anyway.
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+    minecraft "com.mojang:minecraft:${minecraftVersion}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${loaderVersion}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${apiVersion}+${minecraftVersion}"
+    implementation(include("com.electronwill.night-config:core:3.8.3"))
+    implementation(include("com.electronwill.night-config:toml:3.8.3"))
 }
 
-processResources {
-	def version = project.version
-	inputs.property "version", version
-
-	filesMatching("fabric.mod.json") {
-		expand "version": version
-	}
+def metadata = [
+    version: project.version,
+    minecraftVersion: minecraftVersion,
+    javaVersion: javaVersion,
+    loaderVersion: loaderVersion,
+    legacyClientEntrypoint: legacyClientEntrypoint,
+    additionalClientMixins: clientMixins.collect { '", "' + it }.join()
+]
+tasks.withType(ProcessResources).configureEach {
+    inputs.properties(metadata)
+    filesMatching(['fabric.mod.json', 'bit_health_gauges*.mixins.json']) {
+        expand(metadata)
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 21
+    options.release = javaVersion
 }
 
 java {
-	// Loom will automatically attach sourcesJar to a RemapSourcesJar task and to the "build" task
-	// if it is present.
-	// If you remove this line, sources will not be generated.
-	withSourcesJar()
-
-	sourceCompatibility = JavaVersion.VERSION_21
-	targetCompatibility = JavaVersion.VERSION_21
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.toVersion(javaVersion)
+    targetCompatibility = JavaVersion.toVersion(javaVersion)
 }
 
-jar {
-	def projectName = project.name
-	inputs.property "projectName", projectName
-
-	from("LICENSE") {
-		rename { "${it}_$projectName"}
-	}
-}
-
-// configure the maven publication
 publishing {
-	publications {
-		create("mavenJava", MavenPublication) {
-			from components.java
-		}
-	}
-
-	// See https://docs.gradle.org/current/userguide/publishing_maven.html for information on how to set up publishing.
-	repositories {
-		// Add repositories to publish to here.
-		// Notice: This block does NOT have the same function as the block in the top level.
-		// The repositories here will be used for publishing your artifact, not for
-		// retrieving dependencies.
-	}
+    publications {
+        create("mavenJava", MavenPublication) {
+            from components.java
+        }
+    }
 }

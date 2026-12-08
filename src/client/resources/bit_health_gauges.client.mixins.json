@@ -1,14 +1,7 @@
 {
-	"required": true,
-	"package": "org.broulf.client.mixin",
-	"compatibilityLevel": "JAVA_21",
-	"client": [
-		"ExampleClientMixin"
-	],
-	"injectors": {
-		"defaultRequire": 1
-	},
-	"overwrites": {
-		"requireAnnotations": true
-	}
+    "required": true,
+    "package": "org.broulf.healthguage.client.mixin",
+    "compatibilityLevel": "JAVA_${javaVersion}",
+    "client": ["EntityDispatcherMixin${additionalClientMixins}"],
+    "injectors": {"defaultRequire": 1}
 }
