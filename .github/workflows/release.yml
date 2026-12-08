@@ -6,7 +6,7 @@ on:
       - main # Change to 'master' if that is your default branch
 
 permissions:
-  contents: write # Required to push new tags and create releases
+  contents: write # Required to push tags, commits, and create releases
 
 jobs:
   build-release:
@@ -23,7 +23,23 @@ jobs:
         uses: mathieudutour/github-tag-action@v6.2
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          default_bump: patch # Automatically increments v1.0.0 -> v1.0.1
+          default_bump: patch
+
+      - name: Update mod_version in gradle.properties
+        id: update_version
+        run: |
+          VERSION=${{ steps.tag_version.outputs.new_tag }}
+          CLEAN_VERSION=${VERSION#v} # Strips the leading 'v' (e.g., v1.0.6 -> 1.0.6)
+          sed -i "s/^mod_version=.*/mod_version=$CLEAN_VERSION/" gradle.properties
+          echo "clean_version=$CLEAN_VERSION" >> $GITHUB_OUTPUT
+
+      - name: Commit updated gradle.properties
+        run: |
+          git config --local user.email "github-actions[bot]@https://github.com"
+          git config --local user.name "github-actions[bot]"
+          git add gradle.properties
+          git commit -m "Update mod_version to ${{ steps.update_version.outputs.clean_version }} [skip ci]"
+          git push
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -44,5 +60,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag_version.outputs.new_tag }}
-          files: build/libs/*.jar # Adjust path to match your build output
+          files: build/libs/*.jar # Adjust if you want to exclude -sources.jar
           generate_release_notes: true
