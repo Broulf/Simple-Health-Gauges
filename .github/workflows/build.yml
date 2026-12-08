@@ -9,6 +9,16 @@ on: [pull_request, push]
 jobs:
   build:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        minecraft:
+          - '26.1'
+          - '26.1.1'
+          - '26.1.2'
+          - '26.2'
+          - '26.3'
+          - '26.4'
     steps:
       - name: checkout repository
         uses: actions/checkout@v6
@@ -22,9 +32,9 @@ jobs:
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
       - name: build
-        run: ./gradlew build
+        run: ./gradlew build -Pminecraft_version="${{ matrix.minecraft }}"
       - name: capture build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: Artifacts
+          name: fabric-${{ matrix.minecraft }}
           path: build/libs/
