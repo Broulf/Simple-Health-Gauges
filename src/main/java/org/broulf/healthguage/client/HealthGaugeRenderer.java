@@ -13,12 +13,14 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityAttachment;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.scores.DisplaySlot;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -26,11 +28,14 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.RenderNameTagEvent;
 import org.broulf.healthguage.BitHealthGauges;
 import org.broulf.healthguage.HealthGaugeConfig;
+import org.broulf.healthguage.MobAbsorptionSync;
 import org.joml.Matrix4f;
 
 @EventBusSubscriber(modid = BitHealthGauges.MODID, value = Dist.CLIENT)
 public final class HealthGaugeRenderer {
     private static final float PIXEL_SIZE = 0.022F;
+    private static final float NAME_TAG_SCALE = 0.025F;
+    private static final float PLAYER_GAUGE_GAP = 0.125F;
     private static final int HEART_SIZE = 9;
     private static final int BAR_LEFT = HEART_SIZE;
     private static final int BAR_WIDTH = 30;
@@ -38,6 +43,8 @@ public final class HealthGaugeRenderer {
     private static final int GAUGE_WIDTH = BAR_RIGHT + 1;
     private static final int BAR_OUTLINE = 0xFF000000;
     private static final int BAR_TRACK = 0xFF4E4E4E;
+    private static final int ABSORPTION_HIGHLIGHT = 0xFFFFD652;
+    private static final int ABSORPTION_SHADE = 0xFFE3A922;
     private static final float BAR_DEPTH = -0.125F;
 
     private static final List<Gauge> PENDING_GAUGES = new ArrayList<>();
@@ -93,6 +100,13 @@ public final class HealthGaugeRenderer {
             return;
         }
         float health = Mth.clamp(entity.getHealth() / maxHealth, 0.0F, 1.0F);
+        float absorption = 0.0F;
+        float absorptionAmount = MobAbsorptionSync.displayAmount(entity);
+        if (absorptionAmount > 0.0F) {
+            float absorptionScale = health >= 1.0F
+                    ? Math.max(absorptionAmount, entity.getMaxAbsorption()) : maxHealth;
+            absorption = Mth.clamp(absorptionAmount / absorptionScale, 0.0F, 1.0F);
+        }
 
         Vec3 attachment = entity.getAttachments()
                 .getNullable(EntityAttachment.NAME_TAG, 0, entity.getViewYRot(event.getPartialTick()));
@@ -104,13 +118,22 @@ public final class HealthGaugeRenderer {
         poses.pushPose();
         try {
             poses.translate(attachment.x, attachment.y + 0.5, attachment.z);
+            float gaugeY = 12.0F;
+            if (entity instanceof Player player) {
+                // Match the vanilla name tag's rise when a below-name score is shown.
+                if (distanceSquared < 100.0
+                        && player.getScoreboard().getDisplayObjective(DisplaySlot.BELOW_NAME) != null) {
+                    poses.translate(0.0F, 9.0F * 1.15F * NAME_TAG_SCALE, 0.0F);
+                }
+                Component name = event.getContent();
+                float nameTagTop = name != null && "deadmau5".equals(name.getString()) ? -11.0F : -1.0F;
+                gaugeY = nameTagTop * NAME_TAG_SCALE / PIXEL_SIZE - HEART_SIZE - PLAYER_GAUGE_GAP;
+            }
             poses.mulPose(minecraft.getEntityRenderDispatcher().cameraOrientation());
             poses.scale(PIXEL_SIZE, -PIXEL_SIZE, PIXEL_SIZE);
-            // Leave room for the player name tag and its optional scoreboard line.
-            float gaugeY = entity instanceof Player ? -24.0F : 12.0F;
             poses.translate(-GAUGE_WIDTH / 2.0F, gaugeY, 0.0F);
 
-            PENDING_GAUGES.add(new Gauge(new Matrix4f(poses.last().pose()), health, distanceSquared));
+            PENDING_GAUGES.add(new Gauge(new Matrix4f(poses.last().pose()), health, absorption, distanceSquared));
         } finally {
             poses.popPose();
         }
@@ -123,7 +146,7 @@ public final class HealthGaugeRenderer {
         VertexConsumer bars = buffers.getBuffer(barRenderType);
         for (int index = 0; index < count; index++) {
             Gauge gauge = PENDING_GAUGES.get(index);
-            drawBar(bars, gauge.matrix(), gauge.health());
+            drawBar(bars, gauge.matrix(), gauge.health(), gauge.absorption());
         }
         buffers.endBatch(barRenderType);
 
@@ -159,30 +182,44 @@ public final class HealthGaugeRenderer {
         vertices.addVertex(matrix, HEART_SIZE, 0, 0).setColor(0xFFFFFFFF).setUv(u1, v0).setLight(LightTexture.FULL_BRIGHT);
     }
 
-    private static void drawBar(VertexConsumer vertices, Matrix4f matrix, float health) {
+    private static void drawBar(VertexConsumer vertices, Matrix4f matrix, float health, float absorption) {
         // Each row steps left to follow the logo's outline and join the heart.
         rectangle(vertices, matrix, BAR_LEFT - 1, 3, BAR_RIGHT + 1, 4, BAR_OUTLINE);
         rectangle(vertices, matrix, BAR_LEFT - 3, 6, BAR_RIGHT - 1, 7, BAR_OUTLINE);
 
-        int fillWidth = health > 0.0F ? Math.max(1, Mth.floor(health * BAR_WIDTH)) : 0;
+        int fillWidth = filledPixels(health);
+        int absorptionWidth = filledPixels(absorption);
         int[] shades = HealthBand.forHealth(health).barShades;
-        drawBarRow(vertices, matrix, BAR_LEFT, 4, fillWidth, shades);
-        drawBarRow(vertices, matrix, BAR_LEFT - 1, 5, fillWidth, shades);
+        drawBarRow(vertices, matrix, BAR_LEFT, 4, fillWidth, shades, absorptionWidth, ABSORPTION_HIGHLIGHT);
+        drawBarRow(vertices, matrix, BAR_LEFT - 1, 5, fillWidth, shades, absorptionWidth, ABSORPTION_SHADE);
+    }
+
+    private static int filledPixels(float fraction) {
+        return fraction > 0.0F ? Math.max(1, Mth.floor(fraction * BAR_WIDTH)) : 0;
     }
 
     private static void drawBarRow(VertexConsumer vertices, Matrix4f matrix, int start, int y,
-                                   int fillWidth, int[] shades) {
-        int fillEnd = start + fillWidth;
+                                   int fillWidth, int[] shades, int absorptionWidth, int absorptionColor) {
         int rowEnd = start + BAR_WIDTH;
-        int left = start;
-        for (int shade = 0; shade < shades.length && left < fillEnd; shade++) {
-            int shadeEnd = start + (shade + 1) * BAR_WIDTH / shades.length;
-            int right = Math.min(shadeEnd, fillEnd);
-            rectangle(vertices, matrix, left, y, right, y + 1, shades[shade]);
-            left = right;
+        int healthEnd = start + fillWidth;
+        boolean fullHealth = healthEnd == rowEnd;
+        int absorptionStart = fullHealth ? start : healthEnd;
+        int absorptionEnd = Math.min(absorptionStart + absorptionWidth, rowEnd);
+        // Leave the gold span out of the base fill to avoid drawing overlapping quads.
+        int healthStart = fullHealth ? absorptionEnd : start;
+        for (int shade = 0; shade < shades.length; shade++) {
+            int left = Math.max(healthStart, start + shade * BAR_WIDTH / shades.length);
+            int right = Math.min(healthEnd, start + (shade + 1) * BAR_WIDTH / shades.length);
+            if (left < right) {
+                rectangle(vertices, matrix, left, y, right, y + 1, shades[shade]);
+            }
         }
-        if (fillEnd < rowEnd) {
-            rectangle(vertices, matrix, fillEnd, y, rowEnd, y + 1, BAR_TRACK);
+        int trackStart = Math.max(healthEnd, absorptionEnd);
+        if (trackStart < rowEnd) {
+            rectangle(vertices, matrix, trackStart, y, rowEnd, y + 1, BAR_TRACK);
+        }
+        if (absorptionStart < absorptionEnd) {
+            rectangle(vertices, matrix, absorptionStart, y, absorptionEnd, y + 1, absorptionColor);
         }
         rectangle(vertices, matrix, rowEnd, y, rowEnd + 1, y + 1, BAR_OUTLINE);
     }
@@ -195,7 +232,7 @@ public final class HealthGaugeRenderer {
         vertices.addVertex(matrix, right, top, BAR_DEPTH).setColor(color).setLight(LightTexture.FULL_BRIGHT);
     }
 
-    private record Gauge(Matrix4f matrix, float health, double distanceSquared) {
+    private record Gauge(Matrix4f matrix, float health, float absorption, double distanceSquared) {
     }
 
     private enum HealthBand {

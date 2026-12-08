@@ -1,6 +1,6 @@
 # Simple Health Gauges
 
-Simple Health Gauges is a client-side NeoForge mod for Minecraft 1.21.1. It shows a pixel-art heart and a shaded health bar above mobs and players. Player gauges sit above their name tags.
+Simple Health Gauges is a client-side NeoForge mod for Minecraft 1.21.1. It shows a pixel-art heart and a shaded health bar above mobs and players. Player gauges sit directly above their name tags.
 
 <img src="health-display-logo.png" alt="Full-health gauge with a red pixel heart and a stepped red bar" width="240">
 
@@ -11,6 +11,8 @@ The bar shrinks with damage and refills with healing. The heart and bar fill cha
 | 66%–100% | Red |
 | 33% to under 66% | Green |
 | Below 33% | Black |
+
+When an entity is injured, gold absorption fill starts where its regular health ends and extends right using the same health scale. At full health, gold fills a layer over the same bar based on how much of the entity’s maximum absorption remains. Mob absorption works in single-player and on servers running the mod. Player absorption uses Minecraft’s built-in synchronization.
 
 ## Installation
 
