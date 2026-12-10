@@ -1,0 +1,87 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+    id 'maven-publish'
+}
+
+def supportedVersions = [
+    '26.1': '0.145.1',
+    '26.1.1': '0.145.4',
+    '26.1.2': '0.155.4',
+    '26.2': '0.161.1',
+    '26.3': '0.169.0',
+    '26.4': '0.169.2'
+]
+def minecraftVersion = providers.gradleProperty('minecraft_version').get()
+def apiVersion = supportedVersions[minecraftVersion]
+if (apiVersion == null) {
+    throw new GradleException("Unsupported Minecraft version ${minecraftVersion}. Choose from ${supportedVersions.keySet()}.")
+}
+def javaVersion = 25
+def loaderVersion = providers.gradleProperty('loader_version').get()
+def legacyClientEntrypoint = ''
+def clientMixins = []
+clientMixins.addAll(['EntityRenderStateMixin', 'LevelRendererMixin'])
+base {
+    archivesName = "simple_health_gauges"
+}
+version = "${project.version}+fabric.${minecraftVersion}"
+
+loom {
+    splitEnvironmentSourceSets()
+    mods {
+        bit_health_gauges {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+def minor = minecraftVersion.tokenize('.')[1].toInteger()
+sourceSets {
+    client.java.srcDir("src/versions/${minor < 2 ? 'optionsHud' : 'separateHud'}/java")
+    client.java.srcDir("src/versions/${minor < 3 ? 'backgroundBar' : 'texturedBar'}/java")
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraftVersion}"
+    implementation "net.fabricmc:fabric-loader:${loaderVersion}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${apiVersion}+${minecraftVersion}"
+    implementation(include("com.electronwill.night-config:core:3.8.3"))
+    implementation(include("com.electronwill.night-config:toml:3.8.3"))
+}
+
+def metadata = [
+    version: project.version,
+    minecraftVersion: minecraftVersion,
+    javaVersion: javaVersion,
+    loaderVersion: loaderVersion,
+    legacyClientEntrypoint: legacyClientEntrypoint,
+    additionalClientMixins: clientMixins.collect { '", "' + it }.join()
+]
+tasks.withType(ProcessResources).configureEach {
+    inputs.properties(metadata)
+    filesMatching(['fabric.mod.json', 'bit_health_gauges*.mixins.json']) {
+        expand(metadata)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = javaVersion
+}
+
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.toVersion(javaVersion)
+    targetCompatibility = JavaVersion.toVersion(javaVersion)
+}
+
+publishing {
+    publications {
+        create("mavenJava", MavenPublication) {
+            from components.java
+        }
+    }
+}

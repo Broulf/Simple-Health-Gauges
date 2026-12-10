@@ -1,0 +1,107 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+    id 'maven-publish'
+}
+
+def supportedVersions = [
+    '1.21': '0.102.0',
+    '1.21.1': '0.116.19',
+    '1.21.2': '0.106.1',
+    '1.21.3': '0.114.1',
+    '1.21.4': '0.119.4',
+    '1.21.5': '0.128.2',
+    '1.21.6': '0.128.2',
+    '1.21.7': '0.129.0',
+    '1.21.8': '0.136.1',
+    '1.21.9': '0.134.1',
+    '1.21.10': '0.138.4',
+    '1.21.11': '0.141.7'
+]
+def minecraftVersion = providers.gradleProperty('minecraft_version').get()
+def apiVersion = supportedVersions[minecraftVersion]
+if (apiVersion == null) {
+    throw new GradleException("Unsupported Minecraft version ${minecraftVersion}. Choose from ${supportedVersions.keySet()}.")
+}
+def javaVersion = 21
+def loaderVersion = providers.gradleProperty('loader_version').get()
+def legacyClientEntrypoint = ''
+def clientMixins = []
+def patch = minecraftVersion.tokenize('.').drop(2).with { it ? it.first().toInteger() : 0 }
+def renderer = patch < 2 ? 'legacy' : (patch < 9 ? 'states' : 'submit')
+if (renderer == 'legacy') {
+    legacyClientEntrypoint = '", "org.broulf.client.GaugeRenderHooks'
+} else {
+    clientMixins.addAll(['EntityRenderStateMixin', 'LevelRendererMixin'])
+    if (renderer == 'states') {
+        clientMixins.add('EntityRendererMixin')
+    }
+}
+base {
+    archivesName = "simple_health_gauges"
+}
+version = "${project.version}+fabric.${minecraftVersion}"
+
+loom {
+    splitEnvironmentSourceSets()
+    mods {
+        bit_health_gauges {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+
+sourceSets {
+    main.java.srcDir("src/versions/${patch < 11 ? 'resourceLocation' : 'identifier'}/java")
+    client.java.srcDir("src/versions/${renderer}/java")
+    if (renderer == 'states') {
+        client.java.srcDir("src/versions/${patch < 5 ? 'entityDispatcher' : 'stateDispatcher'}/java")
+    }
+    client.java.srcDir("src/versions/${patch < 9 ? 'immediate' : (patch < 11 ? 'submitRenderType' : 'submitRenderTypes')}/java")
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraftVersion}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${loaderVersion}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${apiVersion}+${minecraftVersion}"
+    implementation(include("com.electronwill.night-config:core:3.8.3"))
+    implementation(include("com.electronwill.night-config:toml:3.8.3"))
+}
+
+def metadata = [
+    version: project.version,
+    minecraftVersion: minecraftVersion,
+    javaVersion: javaVersion,
+    loaderVersion: loaderVersion,
+    legacyClientEntrypoint: legacyClientEntrypoint,
+    additionalClientMixins: clientMixins.collect { '", "' + it }.join()
+]
+tasks.withType(ProcessResources).configureEach {
+    inputs.properties(metadata)
+    filesMatching(['fabric.mod.json', 'bit_health_gauges*.mixins.json']) {
+        expand(metadata)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = javaVersion
+}
+
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.toVersion(javaVersion)
+    targetCompatibility = JavaVersion.toVersion(javaVersion)
+}
+
+publishing {
+    publications {
+        create("mavenJava", MavenPublication) {
+            from components.java
+        }
+    }
+}

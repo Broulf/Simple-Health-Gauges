@@ -1,0 +1,25 @@
+{
+    "schemaVersion": 1,
+    "id": "bit_health_gauges",
+    "version": "${version}",
+    "name": "Simple Health Gauges",
+    "description": "Shows pixel-art health and absorption gauges above mobs and players.",
+    "authors": ["Broulf"],
+    "license": "All Rights Reserved",
+    "icon": "assets/bit_health_gauges/icon.png",
+    "environment": "*",
+    "entrypoints": {
+        "main": ["org.broulf.SimpleHealthGauges"],
+        "client": ["org.broulf.client.SimpleHealthGaugesClient${legacyClientEntrypoint}"]
+    },
+    "mixins": [
+        "bit_health_gauges.mixins.json",
+        {"config": "bit_health_gauges.client.mixins.json", "environment": "client"}
+    ],
+    "depends": {
+        "fabricloader": ">=${loaderVersion}",
+        "minecraft": "=${minecraftVersion}",
+        "java": ">=${javaVersion}",
+        "fabric-api": "*"
+    }
+}
